@@ -248,9 +248,22 @@ fn yes() -> bool {
     true
 }
 
-/// The per-user config the Settings window saves: %APPDATA%\usdview-rs\renderers.json.
+/// The per-user settings folder: %APPDATA% on Windows, else
+/// $XDG_CONFIG_HOME or ~/.config.
+fn config_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return env::var_os("APPDATA").map(PathBuf::from);
+    }
+    env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+/// The per-user config the Settings window saves: %APPDATA%\usdview-rs\renderers.json
+/// (Windows) or ~/.config/usdview-rs/renderers.json.
 pub fn user_renderer_config() -> Option<PathBuf> {
-    env::var_os("APPDATA").map(|a| PathBuf::from(a).join("usdview-rs").join("renderers.json"))
+    config_home().map(|a| a.join("usdview-rs").join("renderers.json"))
 }
 
 /// Where the config is looked for, first match wins: $USDVIEW_RS_RENDERERS,
@@ -384,7 +397,13 @@ pub fn apply_renderer_config(path: &Path) -> Result<Vec<String>, String> {
         if let Some(usd) = r.usd.as_deref().filter(|u| *u != usd_runtime()) {
             let houdini = (usd == "houdini")
                 .then(|| PathBuf::from(expand("${HFS}", &vars)))
-                .filter(|h| h.join("bin").join("libpxr_usd.dll").exists());
+                .filter(|h| {
+                    if cfg!(windows) {
+                        h.join("bin").join("libpxr_usd.dll").exists()
+                    } else {
+                        h.join("dsolib").join("libpxr_usd.so").exists()
+                    }
+                });
             for (id, name) in r.renderer_ids.iter().filter(|(id, _)| !r.hide.contains_key(*id)) {
                 other.push(OtherUsdRenderer { id: id.clone(), name: name.clone(), usd: usd.to_string(), houdini: houdini.clone() });
             }
@@ -424,11 +443,16 @@ pub fn apply_renderer_config(path: &Path) -> Result<Vec<String>, String> {
     if !library_paths.is_empty() {
         // Plugin DLLs are loaded lazily with LoadLibrary, whose search includes
         // PATH as it is at load time, so their dependencies (ai.dll) are found.
-        let mut all = library_paths;
-        if let Ok(existing) = env::var("PATH") {
-            all.push(existing);
+        // (On Linux the loader reads LD_LIBRARY_PATH only at start, so this
+        // reaches child processes; plugins there find theirs by rpath.)
+        let var = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
+        let mut all: Vec<PathBuf> = library_paths.iter().map(PathBuf::from).collect();
+        if let Some(existing) = env::var_os(var) {
+            all.extend(env::split_paths(&existing));
         }
-        crate::set_env("PATH", &all.join(";"));
+        if let Ok(joined) = env::join_paths(all) {
+            crate::set_env(var, &joined.to_string_lossy());
+        }
     }
     if !plugin_paths.is_empty() {
         // Registered directly: some USD builds (Houdini's) read

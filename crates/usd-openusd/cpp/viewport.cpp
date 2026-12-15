@@ -9,7 +9,13 @@
 // garch's loader must come before anything else that declares GL symbols.
 #include <pxr/imaging/garch/glApi.h>
 
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <cstring>
+#endif
 
 #include <pxr/base/gf/camera.h>
 #include <pxr/base/gf/frustum.h>
@@ -39,6 +45,8 @@ using namespace usdv;
 namespace {
 
 // ---------------------------------------------------------------- GL context
+
+#if defined(_WIN32)
 
 class GlContext {
 public:
@@ -82,8 +90,7 @@ public:
         if (_hwnd) DestroyWindow(_hwnd);
     }
 
-    HDC dc() const { return _dc; }
-    HGLRC rc() const { return _rc; }
+    void MakeCurrent() const { wglMakeCurrent(_dc, _rc); }
 
 private:
     static bool Fail(std::string* error, const char* message) {
@@ -100,7 +107,7 @@ class ScopedCurrent {
 public:
     explicit ScopedCurrent(const GlContext& ctx)
         : _prevDc(wglGetCurrentDC()), _prevRc(wglGetCurrentContext()) {
-        wglMakeCurrent(ctx.dc(), ctx.rc());
+        ctx.MakeCurrent();
     }
     ~ScopedCurrent() { wglMakeCurrent(_prevDc, _prevRc); }
 
@@ -108,6 +115,104 @@ private:
     HDC _prevDc;
     HGLRC _prevRc;
 };
+
+#else  // EGL: works with a desktop (X11, Wayland) and without one (servers, CI).
+
+class GlContext {
+public:
+    bool Create(std::string* error) {
+        // The platform's default display; with no display server, Mesa's
+        // surfaceless platform or the first GPU device.
+        _display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        EGLint major = 0, minor = 0;
+        if (_display == EGL_NO_DISPLAY || !eglInitialize(_display, &major, &minor)) {
+            auto getPlatformDisplay = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
+                eglGetProcAddress("eglGetPlatformDisplayEXT"));
+            _display = EGL_NO_DISPLAY;
+            if (getPlatformDisplay) {
+                _display = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+                if (_display != EGL_NO_DISPLAY && !eglInitialize(_display, &major, &minor)) {
+                    _display = EGL_NO_DISPLAY;
+                }
+            }
+            if (_display == EGL_NO_DISPLAY) return Fail(error, "no EGL display");
+        }
+        if (!eglBindAPI(EGL_OPENGL_API)) return Fail(error, "EGL has no desktop OpenGL");
+
+        const EGLint configAttribs[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+            EGL_NONE};
+        EGLConfig config = nullptr;
+        EGLint count = 0;
+        if (!eglChooseConfig(_display, configAttribs, &config, 1, &count) || count == 0)
+            return Fail(error, "no usable EGL config");
+
+        // Storm wants GL 4.5 with the compatibility profile; fall back to
+        // whatever the driver gives.
+        const EGLint compat[] = {
+            EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 5,
+            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT,
+            EGL_NONE};
+        _context = eglCreateContext(_display, config, EGL_NO_CONTEXT, compat);
+        if (_context == EGL_NO_CONTEXT)
+            _context = eglCreateContext(_display, config, EGL_NO_CONTEXT, nullptr);
+        if (_context == EGL_NO_CONTEXT) return Fail(error, "eglCreateContext failed");
+
+        // Rendering goes to our own framebuffer object: no surface is needed
+        // where the driver allows that, else a tiny pbuffer.
+        const char* extensions = eglQueryString(_display, EGL_EXTENSIONS);
+        if (!extensions || !strstr(extensions, "EGL_KHR_surfaceless_context")) {
+            const EGLint pbufferAttribs[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+            _surface = eglCreatePbufferSurface(_display, config, pbufferAttribs);
+            if (_surface == EGL_NO_SURFACE) return Fail(error, "eglCreatePbufferSurface failed");
+        }
+        return true;
+    }
+
+    ~GlContext() {
+        if (_display == EGL_NO_DISPLAY) return;
+        if (_context != EGL_NO_CONTEXT) eglDestroyContext(_display, _context);
+        if (_surface != EGL_NO_SURFACE) eglDestroySurface(_display, _surface);
+    }
+
+    void MakeCurrent() const { eglMakeCurrent(_display, _surface, _surface, _context); }
+
+private:
+    static bool Fail(std::string* error, const char* message) {
+        if (error) *error = message;
+        return false;
+    }
+    EGLDisplay _display = EGL_NO_DISPLAY;
+    EGLContext _context = EGL_NO_CONTEXT;
+    EGLSurface _surface = EGL_NO_SURFACE;
+};
+
+// Makes our context current and restores the host's afterwards.
+class ScopedCurrent {
+public:
+    explicit ScopedCurrent(const GlContext& ctx)
+        : _display(eglGetCurrentDisplay()),
+          _draw(eglGetCurrentSurface(EGL_DRAW)),
+          _read(eglGetCurrentSurface(EGL_READ)),
+          _context(eglGetCurrentContext()) {
+        ctx.MakeCurrent();
+    }
+    ~ScopedCurrent() {
+        if (_display != EGL_NO_DISPLAY) {
+            eglMakeCurrent(_display, _draw, _read, _context);
+        }
+    }
+
+private:
+    EGLDisplay _display;
+    EGLSurface _draw;
+    EGLSurface _read;
+    EGLContext _context;
+};
+
+#endif
 
 UsdTimeCode Time(int useDefault, double time) {
     return useDefault ? UsdTimeCode::Default() : UsdTimeCode(time);

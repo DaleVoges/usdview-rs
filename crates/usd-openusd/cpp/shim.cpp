@@ -214,7 +214,11 @@ char* usdv_register_plugins(const char* paths) {
 int usdv_setenv(const char* name, const char* value) {
     // USD reads the C runtime's environment (getenv), which SetEnvironmentVariable
     // (Rust's set_var) does not update. Both use the shared UCRT, so this does.
+#if defined(_WIN32)
     return _putenv_s(name, value ? value : "") == 0;
+#else
+    return setenv(name, value ? value : "", 1) == 0;
+#endif
 }
 
 UsdvStage* usdv_stage_open(const char* path, int load_payloads, char** error) {

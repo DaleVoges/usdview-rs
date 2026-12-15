@@ -45,7 +45,7 @@ impl SettingsWindow {
     /// Saves to the user's config. Returns true when saved.
     fn save(&mut self) -> bool {
         let Some(path) = usd_openusd::user_renderer_config() else {
-            self.message = Some((false, "No %APPDATA% folder to save into.".into()));
+            self.message = Some((false, "No per-user settings folder (%APPDATA% / ~/.config) to save into.".into()));
             return false;
         };
         match usd_openusd::save_renderer_config(&path, &self.current()) {
@@ -388,7 +388,10 @@ fn template_vars(label: &str) -> Vec<(&'static str, &'static str)> {
             ("ARNOLD_USD_ROOT", ""),
         ],
         "Arnold (HtoA)" => vec![("HTOA_ROOT", "")],
-        "Karma (Houdini)" => vec![("HFS", "C:/Program Files/Side Effects Software/Houdini 22.0.508")],
+        "Karma (Houdini)" => vec![(
+            "HFS",
+            if cfg!(windows) { "C:/Program Files/Side Effects Software/Houdini 22.0.508" } else { "/opt/hfs22.0.508" },
+        )],
         _ => vec![],
     }
 }

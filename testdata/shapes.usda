@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    defaultPrim = "shapes"
+    upAxis = "Y"
+    metersPerUnit = 0.01
+)
+
+# A small stage for CI's headless render check: two lit shapes.
+def Xform "shapes" (
+    kind = "component"
+)
+{
+    def Cube "cube"
+    {
+        double size = 2
+        color3f[] primvars:displayColor = [(0.8, 0.25, 0.1)]
+        double3 xformOp:translate = (-1.6, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "sphere"
+    {
+        double radius = 1.2
+        color3f[] primvars:displayColor = [(0.15, 0.45, 0.85)]
+        double3 xformOp:translate = (1.6, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

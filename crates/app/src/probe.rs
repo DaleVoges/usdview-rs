@@ -9,6 +9,7 @@
 //! the probe tries with the viewer's dome, and if that is refused, without.
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -17,6 +18,7 @@ use std::time::Duration;
 use usd_core::{CameraView, OpenOptions, RenderSettings, StageBackend};
 
 const OK: &str = "usdview-rs-probe-ok";
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Renderers that may end the process when they can't start (licensing).
@@ -49,12 +51,11 @@ fn check_once(renderer_id: &str, dome: bool) -> Result<(), String> {
     if dome {
         args.push("--probe-dome");
     }
-    let mut child = Command::new(exe)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
+    let mut command = Command::new(exe);
+    command.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("could not start the renderer check: {e}"))?;
 

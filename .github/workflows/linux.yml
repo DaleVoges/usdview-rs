@@ -1,0 +1,100 @@
+name: Linux
+
+on:
+  push:
+    branches: [main, linux]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # to attach the Linux package to a release
+
+env:
+  USD_VERSION: v26.05
+  USD_ROOT: /home/runner/usd/26.05
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 \
+            libx11-dev libxt-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev \
+            libgl-dev libegl-dev libglu1-mesa-dev libxkbcommon-dev libwayland-dev libgtk-3-dev \
+            libegl-mesa0 libgl1-mesa-dri mesa-utils
+
+      # OpenUSD takes over an hour to build: it is built once and cached.
+      - name: Cache OpenUSD
+        id: usd-cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/usd/26.05
+          key: openusd-${{ env.USD_VERSION }}-materialx-ocio-ubuntu24-v1
+
+      - name: Build OpenUSD
+        if: steps.usd-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$USD_VERSION" https://github.com/PixarAnimationStudios/OpenUSD /tmp/usd-src
+          python3 /tmp/usd-src/build_scripts/build_usd.py \
+            --no-python --no-tests --no-examples --no-tutorials --no-docs \
+            --materialx --opencolorio -j "$(nproc)" \
+            --src /tmp/usd-deps --build /tmp/usd-build "$USD_ROOT"
+          rm -rf /tmp/usd-src /tmp/usd-deps /tmp/usd-build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p usdview-rs -p usdview-rs-launcher -p usd-openusd --bins --examples
+
+      - name: Test
+        run: cargo test --release -p usd-openusd
+
+      # The viewport without a screen: EGL on Mesa's software renderer.
+      - name: Headless render (Storm)
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          mkdir -p out
+          ./target/release/examples/inspect testdata/shapes.usda /shapes/sphere | head -40
+          ./target/release/examples/render testdata/shapes.usda out/shapes_storm.png HdStormRendererPlugin
+
+      - name: Package
+        run: |
+          CARGO_TARGET_DIR="$PWD/target" ./package.sh dist/usdview-rs
+          tar -C dist -czf usdview-rs-linux-x64.tar.gz usdview-rs
+
+      - name: Packaged viewer starts
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          # No display here: it should get as far as needing one.
+          timeout 20 dist/usdview-rs/usdview-rs testdata/shapes.usda || true
+          cat /tmp/usdview-rs.log || true
+          ldd dist/usdview-rs/usdview-rs-app | grep -i "not found" && exit 1 || echo "all libraries found"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usdview-rs-linux-x64
+          path: usdview-rs-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: headless-render
+          path: out/
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" usdview-rs-linux-x64.tar.gz --clobber

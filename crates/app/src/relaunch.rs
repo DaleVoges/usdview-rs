@@ -11,8 +11,15 @@ use std::process::{Command, Stdio};
 
 use usd_openusd::OtherUsdRenderer;
 
-const BUNDLED_EXE: &str = "usdview-rs-app.exe";
-const HOUDINI_EXE: &str = "usdview-rs-app-houdini.exe";
+const BUNDLED_EXE: &str = if cfg!(windows) { "usdview-rs-app.exe" } else { "usdview-rs-app" };
+const HOUDINI_EXE: &str = if cfg!(windows) { "usdview-rs-app-houdini.exe" } else { "usdview-rs-app-houdini" };
+/// Where the dynamic loader looks for the USD libraries.
+const LIB_PATH_VAR: &str = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
+
+/// Where a Houdini install keeps its USD libraries.
+fn houdini_lib_dir(hfs: &Path) -> PathBuf {
+    if cfg!(windows) { hfs.join("bin") } else { hfs.join("dsolib") }
+}
 
 /// What the new viewer should open and show.
 pub struct Launch {
@@ -49,8 +56,8 @@ pub fn target_for(other: &OtherUsdRenderer) -> Result<Target, String> {
             let hfs_s = hfs.display().to_string();
             Ok(Target {
                 exe,
-                dll_dirs: vec![hfs.join("bin")],
-                env: vec![("HFS".into(), hfs_s.clone()), ("HH".into(), format!("{hfs_s}\\houdini"))],
+                dll_dirs: vec![houdini_lib_dir(&hfs)],
+                env: vec![("HFS".into(), hfs_s), ("HH".into(), hfs.join("houdini").display().to_string())],
             })
         }
         _ => {
@@ -59,7 +66,8 @@ pub fn target_for(other: &OtherUsdRenderer) -> Result<Target, String> {
             if !usd.join("lib").is_dir() || !exe.is_file() || std::env::current_exe().ok().as_deref() == Some(exe.as_path()) {
                 return Err("This viewer was packaged without the bundled USD build.".into());
             }
-            Ok(Target { exe, dll_dirs: vec![usd.join("bin"), usd.join("lib")], env: Vec::new() })
+            let dll_dirs = if cfg!(windows) { vec![usd.join("bin"), usd.join("lib")] } else { vec![usd.join("lib")] };
+            Ok(Target { exe, dll_dirs, env: Vec::new() })
         }
     }
 }
@@ -81,22 +89,17 @@ fn spawn(exe: &Path, dll_dirs: &[PathBuf], env: &[(String, String)], launch: &La
         // The new build's DLL folders first; drop this build's, whose DLLs
         // (tbb.dll...) could otherwise be picked up.
         let here = exe_dir().join("usd");
-        let hfs_bin = std::env::var_os("HFS").map(|h| PathBuf::from(h).join("bin"));
-        let mut path = OsString::new();
-        for d in dll_dirs {
-            path.push(d.as_os_str());
-            path.push(";");
-        }
-        if let Some(old) = std::env::var_os("PATH") {
+        let hfs_lib = std::env::var_os("HFS").map(|h| houdini_lib_dir(Path::new(&h)));
+        let mut path: Vec<PathBuf> = dll_dirs.to_vec();
+        if let Some(old) = std::env::var_os(LIB_PATH_VAR) {
             for p in std::env::split_paths(&old) {
-                if p.starts_with(&here) || hfs_bin.as_ref().is_some_and(|h| &p == h) {
+                if p.starts_with(&here) || hfs_lib.as_ref().is_some_and(|h| &p == h) {
                     continue;
                 }
-                path.push(p.as_os_str());
-                path.push(";");
+                path.push(p);
             }
         }
-        command.env("PATH", path);
+        command.env(LIB_PATH_VAR, std::env::join_paths(path).unwrap_or_default());
     }
     for (k, v) in env {
         command.env(k, v);

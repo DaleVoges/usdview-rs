@@ -24,10 +24,22 @@ const KNOWN: [(&str, &str); 5] = [
     ("ARNOLD_USD_ROOT", "arnold-usd plugin built for the bundled USD"),
 ];
 
+/// The per-user settings folder: %APPDATA% on Windows, else
+/// $XDG_CONFIG_HOME or ~/.config.
+fn config_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(PathBuf::from);
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
 fn user_file() -> Result<PathBuf, String> {
-    std::env::var_os("APPDATA")
-        .map(|a| PathBuf::from(a).join("usdview-rs").join("renderers.json"))
-        .ok_or_else(|| "no %APPDATA% folder".to_string())
+    config_home()
+        .map(|a| a.join("usdview-rs").join("renderers.json"))
+        .ok_or_else(|| "no per-user settings folder (%APPDATA% / ~/.config)".to_string())
 }
 
 /// The config the viewer would start from if there is no user file yet.

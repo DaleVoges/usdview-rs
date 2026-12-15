@@ -6,17 +6,27 @@
 //! holding its share of video memory until the card is full and new viewers
 //! can't start. So a thread checks the window and exits when it's destroyed.
 
+#[cfg(windows)]
 use std::time::Duration;
 
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+#[cfg(windows)]
 const CHECK_EVERY: Duration = Duration::from_millis(500);
 
+#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn IsWindow(hwnd: isize) -> i32;
 }
 
+/// Linux: X11 or Wayland destroy the window with the connection, and the
+/// event loop ends with it, so there is nothing to watch.
+#[cfg(not(windows))]
+pub fn start(_frame: &eframe::Frame) {}
+
+#[cfg(windows)]
 pub fn start(frame: &eframe::Frame) {
     let Ok(handle) = frame.window_handle() else { return };
     let RawWindowHandle::Win32(win) = handle.as_raw() else { return };

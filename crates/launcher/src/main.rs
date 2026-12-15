@@ -16,16 +16,25 @@
 //!
 //! `usdview-rs config ...` sets install folders from a console (config.rs).
 
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const APP_EXE: &str = "usdview-rs-app.exe";
-const HOUDINI_APP_EXE: &str = "usdview-rs-app-houdini.exe";
+const APP_EXE: &str = if cfg!(windows) { "usdview-rs-app.exe" } else { "usdview-rs-app" };
+const HOUDINI_APP_EXE: &str = if cfg!(windows) { "usdview-rs-app-houdini.exe" } else { "usdview-rs-app-houdini" };
+/// Where the dynamic loader looks for the USD libraries.
+const LIB_PATH_VAR: &str = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
+
+/// Where a Houdini install keeps its USD libraries.
+fn houdini_lib_dir(hfs: &std::path::Path) -> PathBuf {
+    if cfg!(windows) { hfs.join("bin") } else { hfs.join("dsolib") }
+}
 /// Written by package.ps1: the PXR_VERSION the Houdini build was made with.
 const HOUDINI_USD_STAMP: &str = "usdview-rs-app-houdini.usd-version";
 
@@ -42,7 +51,8 @@ fn houdini_target(exe_dir: &std::path::Path) -> Result<PathBuf, String> {
         return Err(format!("no {HOUDINI_APP_EXE} in this package"));
     }
     let hfs = PathBuf::from(config::var("HFS").ok_or("HFS is not set")?);
-    if !hfs.join("bin").join("libpxr_usd.dll").is_file() {
+    let usd_lib = if cfg!(windows) { "libpxr_usd.dll" } else { "libpxr_usd.so" };
+    if !houdini_lib_dir(&hfs).join(usd_lib).is_file() {
         return Err(format!("no Houdini USD in {}", hfs.display()));
     }
     if let Ok(built) = std::fs::read_to_string(exe_dir.join(HOUDINI_USD_STAMP)) {
@@ -61,16 +71,19 @@ fn houdini_target(exe_dir: &std::path::Path) -> Result<PathBuf, String> {
 
 mod config;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn AttachConsole(process_id: u32) -> i32;
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
 
+#[cfg(windows)]
 fn error_box(text: &str) {
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let (text, caption) = (wide(text), wide("usdview-rs"));
@@ -78,12 +91,25 @@ fn error_box(text: &str) {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_ICONERROR) };
 }
 
+/// Linux: to the terminal, and as a dialog when zenity or kdialog is there.
+#[cfg(not(windows))]
+fn error_box(text: &str) {
+    eprintln!("usdview-rs: {text}");
+    let shown = Command::new("zenity").args(["--error", "--title=usdview-rs", "--no-markup", "--text", text]).status();
+    if !matches!(shown, Ok(s) if s.success()) {
+        let _ = Command::new("kdialog").args(["--title", "usdview-rs", "--error", text]).status();
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("config") {
         // A windowless exe: write to the console it was started from.
-        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
-        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        #[cfg(windows)]
+        {
+            const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+            unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
         println!();
         let code = config::run(&args[1..]);
         return ExitCode::from(code as u8);
@@ -107,20 +133,21 @@ fn main() -> ExitCode {
         Ok(hfs) => {
             extra_env.push(("HFS", hfs.display().to_string()));
             extra_env.push(("HH", hfs.join("houdini").display().to_string()));
-            (HOUDINI_APP_EXE, Some(hfs.join("bin").display().to_string()))
+            (HOUDINI_APP_EXE, Some(houdini_lib_dir(hfs).into_os_string()))
         }
         Err(_) => (APP_EXE, None),
     };
 
     let bundled = exe_dir.join("usd");
-    let runtime = std::env::var("USDVIEW_RS_USD_PATH").ok().or(houdini_dirs).unwrap_or_else(|| {
-        if bundled.join("bin").is_dir() {
-            format!("{};{}", bundled.join("bin").display(), bundled.join("lib").display())
+    let runtime: OsString = std::env::var_os("USDVIEW_RS_USD_PATH").or(houdini_dirs).unwrap_or_else(|| {
+        if bundled.join("lib").is_dir() {
+            let dirs = if cfg!(windows) { vec![bundled.join("bin"), bundled.join("lib")] } else { vec![bundled.join("lib")] };
+            std::env::join_paths(dirs).unwrap_or_default()
         } else {
-            env!("USDV_RUNTIME_PATH").to_string()
+            env!("USDV_RUNTIME_PATH").into()
         }
     });
-    let dirs: Vec<PathBuf> = runtime.split(';').filter(|d| !d.is_empty()).map(PathBuf::from).collect();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&runtime).filter(|d| !d.as_os_str().is_empty()).collect();
     if let Some(missing) = dirs.iter().find(|d| !d.is_dir()) {
         error_box(&format!(
             "The USD libraries usdview-rs was built with aren't on this machine:\n\n{}\n\n\
@@ -137,15 +164,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let mut path = OsString::new();
-    for d in &dirs {
-        path.push(d.as_os_str());
-        path.push(";");
-    }
-    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let mut all = dirs.clone();
+    all.extend(std::env::var_os(LIB_PATH_VAR).map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+    let path = std::env::join_paths(all).unwrap_or_default();
 
     let mut command = Command::new(&app);
-    command.args(&app_args).env("PATH", path).envs(extra_env).creation_flags(CREATE_NO_WINDOW);
+    command.args(&app_args).env(LIB_PATH_VAR, path).envs(extra_env);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
     let log = std::env::temp_dir().join("usdview-rs.log");
     if let Ok(file) = std::fs::File::create(&log) {
         if let Ok(copy) = file.try_clone() {
@@ -158,12 +184,8 @@ fn main() -> ExitCode {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(status) => {
             // A crash (not a normal quit with an error code) deserves a word.
-            let code = status.code().unwrap_or(-1) as u32;
-            if (0xC000_0000..0xD000_0000).contains(&code) {
-                error_box(&format!(
-                    "usdview-rs stopped unexpectedly (0x{code:08X}).\n\nThe log is at {}",
-                    log.display()
-                ));
+            if let Some(how) = crash(&status) {
+                error_box(&format!("usdview-rs stopped unexpectedly ({how}).\n\nThe log is at {}", log.display()));
             }
             ExitCode::FAILURE
         }
@@ -172,4 +194,17 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// How the app crashed, if it did (rather than quitting with an error code).
+#[cfg(windows)]
+fn crash(status: &std::process::ExitStatus) -> Option<String> {
+    let code = status.code().unwrap_or(-1) as u32;
+    (0xC000_0000..0xD000_0000).contains(&code).then(|| format!("0x{code:08X}"))
+}
+
+#[cfg(unix)]
+fn crash(status: &std::process::ExitStatus) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().map(|s| format!("signal {s}"))
 }
