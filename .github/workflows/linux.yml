@@ -100,7 +100,9 @@ jobs:
           export DISPLAY=:99
           sleep 2
           dist/usdview-rs/usdview-rs testdata/shapes.usda &
-          sleep 30
+          # Storm's first frame takes minutes on Mesa's software renderer
+          # (its shaders compile on the CPU); seconds on a GPU.
+          sleep 300
           xwd -root -silent | convert xwd:- out/window.png
           cat /tmp/usdview-rs.log || true
           pgrep -f usdview-rs-app >/dev/null && echo "viewer still running" || { echo "viewer exited"; exit 1; }

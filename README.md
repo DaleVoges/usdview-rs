@@ -6,7 +6,7 @@ delegate: Storm, Arnold, Karma, or others you configure. It's built for big
 production scenes: opening, framing and texture loading run off the UI thread,
 so the window stays responsive.
 
-Windows only for now (see [Next](#next)).
+Runs on Windows and Linux (x64). On Linux it has Storm for now; see [Linux](#linux).
 
 ## Run
 
@@ -64,6 +64,33 @@ OpenUSD install, and the build and the run must use the same one:
    exes, a `usd\` folder, `arnold-usd\`, `resources\` and a `renderers.json`, and
    runs from anywhere: copy it to a share and double-click `usdview-rs.exe`.
    Arnold still needs its SDK (`ARNOLD_SDK`) and a licence.
+
+## Linux
+
+The Linux build is made by GitHub Actions (`.github/workflows/linux.yml`) on
+every push: it builds OpenUSD 26.05 (cached), the viewer, renders
+`testdata/shapes.usda` in Storm with no display (Mesa, EGL), runs the window
+under Xvfb, and uploads `usdview-rs-linux-x64.tar.gz`. Tagged releases get the
+tarball attached.
+
+```bash
+tar xzf usdview-rs-linux-x64.tar.gz
+usdview-rs/usdview-rs asset.usd
+```
+
+The package carries OpenUSD in `usd/`, found through the app's rpath, so it
+needs no environment. Building it yourself: install OpenUSD as in step 1 above
+(`build_usd.py` works the same on Linux), then
+`USD_ROOT=/path/to/openusd ./package.sh`. The system needs OpenGL 4.5 (Mesa
+or a GPU driver), and X11 or Wayland.
+
+Differences from Windows:
+- Only Storm so far. Arnold needs arnold-usd built for Linux, and Karma a
+  Linux Houdini (`HFS`, default `/opt/hfs22.0.508`); the code supports both
+  but neither has been tried.
+- Settings live in `~/.config/usdview-rs/`; the log is `/tmp/usdview-rs.log`.
+- The viewport renders through EGL, so it also works on machines without a
+  display (thumbnails, render farms).
 
 ## Which USD it runs on
 
@@ -234,8 +261,7 @@ cargo run -p usd-openusd --example inspect -- file.usd /prim/path   # headless c
 
 ## Next
 
-- Linux: the off-screen GL context (WGL today) and the launcher are the
-  Windows-specific parts.
+- Linux: Arnold and Karma, and a test on a Linux desktop with a GPU.
 - Karma through `husk` out of process (would bring Karma CPU back).
 - Cycles: needs Cycles built from source with its Hydra delegate (hdCycles)
   against the same OpenUSD. It only understands UsdPreviewSurface / MaterialX
