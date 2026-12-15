@@ -36,7 +36,9 @@
 #include <pxr/usdImaging/usdImagingGL/engine.h>
 #include <pxr/usdImaging/usdImagingGL/renderParams.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <memory>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -139,15 +141,22 @@ public:
         }
         if (!eglBindAPI(EGL_OPENGL_API)) return Fail(error, "EGL has no desktop OpenGL");
 
-        const EGLint configAttribs[] = {
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+        // Any surface type: drawing goes to our own framebuffer object, and a
+        // display-less machine has no window configs (EGL's default ask).
+        const EGLint full[] = {
+            EGL_SURFACE_TYPE, 0, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
             EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
             EGL_NONE};
+        const EGLint minimal[] = {EGL_SURFACE_TYPE, 0, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
         EGLConfig config = nullptr;
         EGLint count = 0;
-        if (!eglChooseConfig(_display, configAttribs, &config, 1, &count) || count == 0)
-            return Fail(error, "no usable EGL config");
+        if (!eglChooseConfig(_display, full, &config, 1, &count) || count == 0) {
+            if (!eglChooseConfig(_display, minimal, &config, 1, &count) || count == 0)
+                return Fail(error, "no usable EGL config");
+        }
+        EGLint surfaceTypes = 0;
+        eglGetConfigAttrib(_display, config, EGL_SURFACE_TYPE, &surfaceTypes);
 
         // Storm wants GL 4.5 with the compatibility profile; fall back to
         // whatever the driver gives.
@@ -164,6 +173,8 @@ public:
         // where the driver allows that, else a tiny pbuffer.
         const char* extensions = eglQueryString(_display, EGL_EXTENSIONS);
         if (!extensions || !strstr(extensions, "EGL_KHR_surfaceless_context")) {
+            if (!(surfaceTypes & EGL_PBUFFER_BIT))
+                return Fail(error, "EGL offers neither surfaceless contexts nor pbuffers");
             const EGLint pbufferAttribs[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
             _surface = eglCreatePbufferSurface(_display, config, pbufferAttribs);
             if (_surface == EGL_NO_SURFACE) return Fail(error, "eglCreatePbufferSurface failed");
