@@ -1,0 +1,15 @@
+[package]
+name = "usdview-rs-launcher"
+description = "Starts usdview-rs with its USD libraries on PATH, so the exe can be double-clicked."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# This is the exe people run; the app itself is usdview-rs-app.exe.
+[[bin]]
+name = "usdview-rs"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

@@ -1,0 +1,130 @@
+{
+    "vars": {
+        "HFS": "C:/Program Files/Side Effects Software/Houdini 22.0.508",
+        "HTOA_ROOT": "${USERPROFILE}/htoa/htoa-6.5.4.3_houdini-22.0.466/htoa-6.5.4.3_houdini-22.0.466",
+        "ARNOLD_USD_ROOT": "C:/dev/usd/arnold-usd-install-26"
+    },
+    "renderers": [
+        {
+            "name": "Karma (Houdini)",
+            "plugin_paths": [
+                "${HFS}/houdini/dso/usd_plugins"
+            ],
+            "env": {
+                "HFS": "${HFS}",
+                "HH": "${HFS}/houdini"
+            },
+            "viewport_settings": [
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "karma:hydra:denoise",
+                    "name": "Denoise (OptiX)",
+                    "type": "bool",
+                    "default": false
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "karma:global:samplesperpixel",
+                    "name": "Pixel samples",
+                    "type": "int",
+                    "default": 9
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma"
+                    ],
+                    "key": "karma:global:pathtracedsamples",
+                    "name": "Path traced samples",
+                    "type": "int",
+                    "default": 128
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "karma:hydra:variance",
+                    "name": "Variance antialiasing",
+                    "type": "float",
+                    "default": 0.01
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "karma:global:colorlimit",
+                    "name": "Color limit",
+                    "type": "float",
+                    "default": 20
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "disableMotionBlur",
+                    "name": "Disable motion blur",
+                    "type": "bool",
+                    "default": false
+                },
+                {
+                    "renderers": [
+                        "BRAY_HdKarma",
+                        "BRAY_HdKarmaXPU"
+                    ],
+                    "key": "disableDepthOfField",
+                    "name": "Disable depth of field",
+                    "type": "bool",
+                    "default": false
+                }
+            ],
+            "usd": "houdini",
+            "renderer_ids": {
+                "BRAY_HdKarma": "Karma CPU",
+                "BRAY_HdKarmaXPU": "Karma XPU"
+            },
+            "hide": {
+                "BRAY_HdKarma": "Karma CPU needs Houdini's VEX shader libraries (opdef:), which only Houdini and husk load; use Karma XPU"
+            }
+        },
+        {
+            "name": "Arnold (HtoA 6.5.4.3)",
+            "plugin_paths": [
+                "${HTOA_ROOT}/dso/usd_plugins"
+            ],
+            "library_paths": [
+                "${HTOA_ROOT}/scripts/bin"
+            ],
+            "usd": "houdini",
+            "renderer_ids": {
+                "HdArnoldRendererPlugin": "Arnold"
+            }
+        },
+        {
+            "name": "Arnold (arnold-usd)",
+            "plugin_paths": [
+                "${ARNOLD_USD_ROOT}/plugin"
+            ],
+            "library_paths": [
+                "${ARNOLD_SDK}/bin"
+            ],
+            "usd": "bundled",
+            "renderer_ids": {
+                "HdArnoldRendererPlugin": "Arnold"
+            }
+        }
+    ],
+    "color": {
+        "ocio": "",
+        "display": "sRGB - Display",
+        "view": "ACES 1.0 - SDR Video",
+        "colorspace": ""
+    }
+}

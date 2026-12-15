@@ -1,0 +1,9 @@
+/target
+*.pdb
+/target-usd
+/dist
+# Texture caches renderers write next to the HDRI
+/resources/*.rat
+/resources/*.tx
+# A site's own renderer config (install paths), used over config/renderers.json
+/config/renderers.local.json

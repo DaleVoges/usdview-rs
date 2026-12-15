@@ -1,0 +1,21 @@
+[package]
+name = "usdview-rs"
+description = "A USD stage viewer with Hydra rendering."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+# Run through usdview-rs.exe (crates/launcher), which sets up PATH first.
+name = "usdview-rs-app"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+eframe = "0.38.0"
+raw-window-handle = "0.6"
+egui_extras = "0.38.0"
+rfd = "0.18.0"
+usd-core.workspace = true
+usd-openusd.workspace = true
