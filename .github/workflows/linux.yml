@@ -31,10 +31,11 @@ jobs:
             libgl-dev libegl-dev libglu1-mesa-dev libxkbcommon-dev libwayland-dev libgtk-3-dev \
             libegl-mesa0 libgl1-mesa-dri mesa-utils
 
-      # OpenUSD takes over an hour to build: it is built once and cached.
-      - name: Cache OpenUSD
+      # OpenUSD takes over an hour to build: it is built once and cached,
+      # saved straight after building so a later failing step doesn't lose it.
+      - name: Restore OpenUSD
         id: usd-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /home/runner/usd/26.05
           key: openusd-${{ env.USD_VERSION }}-materialx-ocio-ubuntu24-v1
@@ -48,6 +49,13 @@ jobs:
             --materialx --opencolorio -j "$(nproc)" \
             --src /tmp/usd-deps --build /tmp/usd-build "$USD_ROOT"
           rm -rf /tmp/usd-src /tmp/usd-deps /tmp/usd-build
+
+      - name: Save OpenUSD
+        if: steps.usd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/usd/26.05
+          key: openusd-${{ env.USD_VERSION }}-materialx-ocio-ubuntu24-v1
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

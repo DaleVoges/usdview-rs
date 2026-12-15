@@ -1,6 +1,7 @@
 // C ABI over OpenUSD for the Rust side. Every query returns a JSON string
 // the caller frees with usdv_string_free. No C++ exception crosses this line.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
